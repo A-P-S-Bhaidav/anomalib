@@ -1,0 +1,110 @@
+name: Verify dataset split ratio validation
+
+on:
+  push:
+    branches: [test/data/verify-split-ratio-float-sum]
+
+permissions:
+  contents: read
+
+jobs:
+  cpu:
+    if: github.repository == 'A-P-S-Bhaidav/anomalib'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      BASE_SHA: 3fd9805e1de959c13ad93a24f3f6fae9a7e920a4
+      MPLBACKEND: Agg
+      OMP_NUM_THREADS: '2'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.11'
+
+      - name: Install the frozen CPU test environment
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          python -m pip install uv==0.13.7
+          uv sync --frozen --extra cpu --extra test --extra video
+
+      - name: Reproduce rounding rejection on unchanged main
+        shell: bash
+        run: |
+          set -euo pipefail
+          source=src/anomalib/data/utils/split.py
+          cp "$source" "$RUNNER_TEMP/fixed-split.py"
+          trap 'cp "$RUNNER_TEMP/fixed-split.py" "$source"' EXIT
+          git show "$BASE_SHA:$source" > "$source"
+          baseline_exit=0
+          uv run --no-sync pytest -q tests/unit/data/utils/test_split.py --junitxml="$RUNNER_TEMP/baseline.xml" || baseline_exit=$?
+          test "$baseline_exit" -eq 1
+          python - "$RUNNER_TEMP/baseline.xml" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          suite = ET.parse(sys.argv[1]).getroot().find("testsuite")
+          assert suite is not None
+          assert (suite.attrib["tests"], suite.attrib["failures"], suite.attrib["errors"], suite.attrib["skipped"]) == ("7", "1", "0", "0"), suite.attrib
+          failed = [case for case in suite.findall("testcase") if case.find("failure") is not None]
+          assert failed[0].attrib["name"] == "test_ratio_preserves_total_length[ratios1]"
+          assert "Split ratios must sum to 1, found 1.0000000000000002" in failed[0].find("failure").attrib["message"]
+          PY
+
+      - name: Run the CPU data utility tests
+        run: |
+          git diff --exit-code -- src/anomalib/data/utils/split.py
+          uv run --no-sync pytest -q -m 'not gpu and not network' tests/unit/data/utils
+
+      - name: Check the CPU unit suite against main
+        shell: bash
+        run: |
+          set -euo pipefail
+          unit_exit=0
+          uv run --no-sync pytest -q -m 'not gpu and not network' tests/unit --junitxml="$RUNNER_TEMP/patched-unit.xml" || unit_exit=$?
+          if [ "$unit_exit" -eq 0 ]; then
+            exit 0
+          fi
+          test "$unit_exit" -eq 1
+          source=src/anomalib/data/utils/split.py
+          regression=tests/unit/data/utils/test_split.py
+          cp "$source" "$RUNNER_TEMP/unit-split.py"
+          cp "$regression" "$RUNNER_TEMP/unit-test-split.py"
+          trap 'cp "$RUNNER_TEMP/unit-split.py" "$source"; cp "$RUNNER_TEMP/unit-test-split.py" "$regression"' EXIT
+          git show "$BASE_SHA:$source" > "$source"
+          git show "$BASE_SHA:$regression" > "$regression"
+          baseline_exit=0
+          uv run --no-sync pytest -q -m 'not gpu and not network' tests/unit --junitxml="$RUNNER_TEMP/main-unit.xml" || baseline_exit=$?
+          test "$baseline_exit" -eq 1
+          python - "$RUNNER_TEMP/main-unit.xml" "$RUNNER_TEMP/patched-unit.xml" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          def failures(path):
+              result = {}
+              for case in ET.parse(path).getroot().iter("testcase"):
+                  for failure_kind in ("failure", "error"):
+                      details = case.find(failure_kind)
+                      if details is not None:
+                          name = f'{case.attrib["classname"]}::{case.attrib["name"]}'
+                          result[(name, failure_kind)] = details.get("message", "")
+              return result
+
+          baseline, patched = map(failures, sys.argv[1:])
+          new = {key: message for key, message in patched.items() if baseline.get(key) != message}
+          assert not new, new
+          print("The unchanged main suite and the patched suite share these failing cases:")
+          for name, kind in sorted(patched):
+              print(kind, name)
+          PY
+
+      - name: Build the Python wheel
+        run: |
+          git diff --exit-code -- src/anomalib/data/utils/split.py tests/unit/data/utils/test_split.py
+          uv build --wheel --no-sources --out-dir "$RUNNER_TEMP/package"
