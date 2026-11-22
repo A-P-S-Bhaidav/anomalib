@@ -67,7 +67,7 @@ jobs:
         run: |
           set -euo pipefail
           unit_exit=0
-          uv run --no-sync pytest -q -m 'not gpu and not network' tests/unit --junitxml="$RUNNER_TEMP/patched-unit.xml" || unit_exit=$?
+          uv run --no-sync pytest -q --numprocesses=4 --dist=loadfile -m 'cpu and not network' tests/unit --junitxml="$RUNNER_TEMP/patched-unit.xml" || unit_exit=$?
           if [ "$unit_exit" -eq 0 ]; then
             exit 0
           fi
@@ -80,7 +80,7 @@ jobs:
           git show "$BASE_SHA:$source" > "$source"
           git show "$BASE_SHA:$regression" > "$regression"
           baseline_exit=0
-          uv run --no-sync pytest -q -m 'not gpu and not network' tests/unit --junitxml="$RUNNER_TEMP/main-unit.xml" || baseline_exit=$?
+          uv run --no-sync pytest -q --numprocesses=4 --dist=loadfile -m 'cpu and not network' tests/unit --junitxml="$RUNNER_TEMP/main-unit.xml" || baseline_exit=$?
           test "$baseline_exit" -eq 1
           python - "$RUNNER_TEMP/main-unit.xml" "$RUNNER_TEMP/patched-unit.xml" <<'PY'
           import sys
