@@ -1,0 +1,44 @@
+name: Anomalib 2.8.0 conflict resolution validation
+
+on:
+  push:
+    branches: [test/ci/verify-v280-sync-20261128]
+
+permissions:
+  contents: read
+
+jobs:
+  cpu:
+    if: github.repository == 'A-P-S-Bhaidav/anomalib'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GIT_LFS_SKIP_SMUDGE: '1'
+      MPLBACKEND: Agg
+      PYTHONDONTWRITEBYTECODE: '1'
+      UV_NO_PROGRESS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.11'
+      - name: Set up the frozen Linux CPU environment
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          python -m pip install uv==0.13.7
+          uv sync --frozen --extra cpu --extra test --extra video
+      - name: Verify the six proposed source trees and run their regressions
+        run: python .release-sync/validate.py
+      - name: Run the complete root hook config on the image-discovery tree
+        working-directory: ${{ runner.temp }}/anomalib-pr-3900
+        env:
+          PRE_COMMIT_NO_CONCURRENCY: '1'
+          RAYON_NUM_THREADS: '4'
+        run: |
+          git lfs fetch origin refs/heads/test/ci/verify-v280-sync-20261128 --include='*.ipynb'
+          git lfs checkout '*.ipynb'
+          uv tool run --from prek==0.5.7 prek run --config .pre-commit-config.yaml --all-files
