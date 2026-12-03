@@ -1,6 +1,7 @@
 name: Anomalib main synchronization validation
 
 on:
+  workflow_dispatch:
   push:
     branches: [test/ci/verify-anomalib-main-sync-20261203]
 
