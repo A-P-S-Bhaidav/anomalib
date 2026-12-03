@@ -9,6 +9,7 @@ inputs = workspace / ".release-sync"
 temp = Path(os.environ["RUNNER_TEMP"])
 manifest = json.loads((inputs / "manifest.json").read_text())
 upstream = manifest["upstream_sha"]
+assert sorted(case["number"] for case in manifest["cases"]) == [3889, 3897, 3900, 3906, 3914, 3945]
 failures = []
 
 for record in manifest["cases"]:
