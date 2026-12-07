@@ -1,0 +1,150 @@
+{
+  "upstream_sha": "00febe1ada587f2efee74ad17ad2529a0f55798f",
+  "cases": [
+    {
+      "number": 3889,
+      "old_head": "265e92903e2f1de50baba80f7ff084d1108c2816",
+      "head_sha": "8f1d2a05c28ab002208c4960085992ccc7d172d5",
+      "tree_sha": "3612c65d3c92a7d9868f9032349da08d0ecb471e",
+      "conflicts": [
+        "CHANGELOG.md"
+      ],
+      "head_branch": "fix/utils/windows-pointer-fallback",
+      "title": "fix(utils): preserve Windows pointer fallback for rejected command paths",
+      "file_blobs": {
+        "CHANGELOG.md": "f9a94858509129905eb33aac51e0d3e54c9984c8",
+        "src/anomalib/utils/path.py": "c3950085d92c54b4bbb1433d0f53e860336bbe70",
+        "tests/unit/utils/test_path.py": "f8ab116ade0215da3dfc932da66ba2e1d3d68eb5"
+      },
+      "changed_files": [
+        "src/anomalib/utils/path.py",
+        "tests/unit/utils/test_path.py"
+      ],
+      "tests": [
+        "tests/unit/utils/test_path.py"
+      ],
+      "patch": "diff --git a/src/anomalib/utils/path.py b/src/anomalib/utils/path.py\nindex b5b8d694f5b197e83213fa62d6b9ac067b8706cc..c3950085d92c54b4bbb1433d0f53e860336bbe70 100644\n--- a/src/anomalib/utils/path.py\n+++ b/src/anomalib/utils/path.py\n@@ -269,35 +269,34 @@ def _make_latest_windows(latest: Path, target: Path) -> None:\n                 logger.warning(\n                     \"Warning: Unsafe characters detected in paths. Falling back to text pointer file for 'latest'.\",\n                 )\n-                msg = f\"Unsafe path detected: {tmp} -> {target}\"\n-                raise ValueError(msg)\n-            cmd_exe = shutil.which(\"cmd.exe\")\n-            if not cmd_exe:\n-                msg = \"Cannot locate cmd.exe on PATH\"\n-                raise OSError(msg)  # noqa: TRY301\n-            result = subprocess.run(  # noqa: S603  # nosec B603\n-                [\n-                    cmd_exe,\n-                    \"/c\",\n-                    \"mklink\",\n-                    \"/J\",\n-                    str(tmp),\n-                    str(target.resolve()),\n-                ],\n-                capture_output=True,\n-                text=True,\n-                check=False,\n-            )\n+            else:\n+                cmd_exe = shutil.which(\"cmd.exe\")\n+                if not cmd_exe:\n+                    msg = \"Cannot locate cmd.exe on PATH\"\n+                    raise OSError(msg)  # noqa: TRY301\n+                result = subprocess.run(  # noqa: S603  # nosec B603\n+                    [\n+                        cmd_exe,\n+                        \"/c\",\n+                        \"mklink\",\n+                        \"/J\",\n+                        str(tmp),\n+                        str(target.resolve()),\n+                    ],\n+                    capture_output=True,\n+                    text=True,\n+                    check=False,\n+                )\n \n-            if result.returncode == 0 and tmp.exists():\n-                tmp.replace(latest)\n-                return\n-            logger.warning(\n-                \"Failed to create Windows junction with mklink (return code %s). Command: %s, stderr: %r\",\n-                result.returncode,\n-                result.args,\n-                result.stderr,\n-            )\n+                if result.returncode == 0 and tmp.exists():\n+                    tmp.replace(latest)\n+                    return\n+                logger.warning(\n+                    \"Failed to create Windows junction with mklink (return code %s). Command: %s, stderr: %r\",\n+                    result.returncode,\n+                    result.args,\n+                    result.stderr,\n+                )\n         except (subprocess.SubprocessError, OSError):\n             # Subprocess failed; intentionally fall through to the final\n             # fallback below that creates a text pointer file.\ndiff --git a/tests/unit/utils/test_path.py b/tests/unit/utils/test_path.py\nindex 0e8898062f5071b7c2e32715a204d9539cf39d4e..f8ab116ade0215da3dfc932da66ba2e1d3d68eb5 100644\n--- a/tests/unit/utils/test_path.py\n+++ b/tests/unit/utils/test_path.py\n@@ -109,6 +109,35 @@ class TestCreateVersionedDir:\n         assert r2.name == \"v1\"\n         assert r1 != r2\n \n+    @staticmethod\n+    @pytest.mark.parametrize(\"directory_name\", [\"results (trial)\", \"R&D\", \"O'Brien\"])\n+    @pytest.mark.parametrize(\"symlink_error\", [PermissionError, NotImplementedError])\n+    def test_windows_rejected_command_path_uses_pointer(\n+        tmp_path: Path,\n+        directory_name: str,\n+        symlink_error: type[Exception],\n+    ) -> None:\n+        \"\"\"Valid directory names rejected by mklink validation still support versioned output.\"\"\"\n+        root = tmp_path / directory_name\n+        with (\n+            patch(\"anomalib.utils.path.sys.platform\", \"win32\"),\n+            patch.object(Path, \"symlink_to\", side_effect=symlink_error(\"Symlinks unavailable\")),\n+            patch(\"subprocess.run\") as run,\n+        ):\n+            first = create_versioned_dir(root)\n+            checkpoint = first / \"model.ckpt\"\n+            checkpoint.write_text(\"existing checkpoint\")\n+            second = create_versioned_dir(root)\n+            resolved = resolve_versioned_path(root / \"latest\" / \"model.ckpt\")\n+\n+        assert first.name == \"v0\"\n+        assert second.name == \"v1\"\n+        assert checkpoint.read_text() == \"existing checkpoint\"\n+        assert (root / \"latest\" / \".version_pointer\").read_text() == str(second)\n+        assert resolved == second / \"model.ckpt\"\n+        assert not (root / \"latest_tmp\").exists()\n+        run.assert_not_called()\n+\n \n class TestGetCacheSubdir:\n     \"\"\"Tests for _get_cache_subdir, get_pretrained_weights_dir, get_datasets_dir.\"\"\"\n"
+    },
+    {
+      "number": 3897,
+      "old_head": "da053e7641f189840135862ed1f8fa66ef9fdc0a",
+      "head_sha": "c54efb6716378011804830a76032eb429b6587b4",
+      "tree_sha": "4631181cccc62e5eb0e33efebc72aad0098c2183",
+      "conflicts": [
+        "CHANGELOG.md"
+      ],
+      "head_branch": "fix/data/scale-box-coordinate-order",
+      "title": "fix(data): scale bounding box coordinates in width-height order",
+      "file_blobs": {
+        "CHANGELOG.md": "f9a94858509129905eb33aac51e0d3e54c9984c8",
+        "src/anomalib/data/utils/boxes.py": "49fe12ed8dbacfe1d78b9e1c157937c087514943",
+        "tests/unit/data/utils/test_boxes.py": "4103b1ec9570aedf0bd71d4da128ccc99ee20959"
+      },
+      "changed_files": [
+        "src/anomalib/data/utils/boxes.py",
+        "tests/unit/data/utils/test_boxes.py"
+      ],
+      "tests": [
+        "tests/unit/data/utils/test_boxes.py"
+      ],
+      "patch": "diff --git a/src/anomalib/data/utils/boxes.py b/src/anomalib/data/utils/boxes.py\nindex 558edb9107a6f8e03a6287e8a0bf071c362d521d..49fe12ed8dbacfe1d78b9e1c157937c087514943 100644\n--- a/src/anomalib/data/utils/boxes.py\n+++ b/src/anomalib/data/utils/boxes.py\n@@ -1,4 +1,4 @@\n-# Copyright (C) 2022-2025 Intel Corporation\n+# Copyright (C) 2022-2026 Intel Corporation\n # SPDX-License-Identifier: Apache-2.0\n \n \"\"\"Helper functions for processing bounding box detections and annotations.\n@@ -138,8 +138,8 @@ def scale_boxes(boxes: torch.Tensor, image_size: torch.Size, new_size: torch.Siz\n \n     Args:\n         boxes: Boxes of shape ``(N, 4)`` in ``(x1, y1, x2, y2)`` format\n-        image_size: Original image size the boxes were computed for\n-        new_size: Target image size to scale boxes to\n+        image_size: Original image size as ``(height, width)``\n+        new_size: Target image size as ``(height, width)``\n \n     Returns:\n         Scaled boxes of shape ``(N, 4)`` in ``(x1, y1, x2, y2)`` format\n@@ -150,5 +150,5 @@ def scale_boxes(boxes: torch.Tensor, image_size: torch.Size, new_size: torch.Siz\n         >>> scaled\n         tensor([[20., 30., 40., 50.]])\n     \"\"\"\n-    scale = torch.tensor([*new_size]) / torch.tensor([*image_size])\n+    scale = torch.tensor([new_size[1], new_size[0]]) / torch.tensor([image_size[1], image_size[0]])\n     return boxes * scale.repeat(2).to(boxes.device)\ndiff --git a/tests/unit/data/utils/test_boxes.py b/tests/unit/data/utils/test_boxes.py\nnew file mode 100644\nindex 0000000000000000000000000000000000000000..4103b1ec9570aedf0bd71d4da128ccc99ee20959\n--- /dev/null\n+++ b/tests/unit/data/utils/test_boxes.py\n@@ -0,0 +1,34 @@\n+# Copyright (C) 2026 Intel Corporation\n+# SPDX-License-Identifier: Apache-2.0\n+\n+\"\"\"Regression tests for bounding box coordinate scaling.\"\"\"\n+\n+import pytest\n+import torch\n+\n+from anomalib.data.utils.boxes import scale_boxes\n+\n+\n+@pytest.mark.parametrize(\n+    (\"image_size\", \"new_size\", \"expected\"),\n+    [\n+        ((100, 200), (200, 300), [[15.0, 40.0, 60.0, 120.0]]),\n+        ((100, 200), (50, 50), [[2.5, 10.0, 10.0, 30.0]]),\n+        ((100, 200), (200, 400), [[20.0, 40.0, 80.0, 120.0]]),\n+        ((100, 200), (100, 200), [[10.0, 20.0, 40.0, 60.0]]),\n+    ],\n+    ids=[\"unequal-upscale\", \"unequal-downscale\", \"uniform-scale\", \"unchanged\"],\n+)\n+def test_scale_boxes_uses_width_for_x_and_height_for_y(\n+    image_size: tuple[int, int],\n+    new_size: tuple[int, int],\n+    expected: list[list[float]],\n+) -> None:\n+    \"\"\"XYXY coordinates follow width and height, respectively.\"\"\"\n+    boxes = torch.tensor([[10.0, 20.0, 40.0, 60.0]])\n+    original = boxes.clone()\n+\n+    scaled = scale_boxes(boxes, torch.Size(image_size), torch.Size(new_size))\n+\n+    torch.testing.assert_close(scaled, torch.tensor(expected))\n+    torch.testing.assert_close(boxes, original)\n"
+    },
+    {
+      "number": 3900,
+      "old_head": "cb3c64558b11047639d0efc5d0fe3dfe31001899",
+      "head_sha": "20eee5a479f740933c044abba742b388e7bd59ed",
+      "tree_sha": "f96c67c456ee6760ed67c67d96ef786ef9544824",
+      "conflicts": [
+        "CHANGELOG.md"
+      ],
+      "head_branch": "fix/data/exclude-image-directories",
+      "title": "fix(data): exclude directories from image discovery",
+      "file_blobs": {
+        "CHANGELOG.md": "f9a94858509129905eb33aac51e0d3e54c9984c8",
+        "src/anomalib/data/utils/image.py": "2596d1178a8456907456cffea304a982bbd33c42",
+        "tests/unit/data/utils/test_image.py": "dd0a10c1363901884e8221ae9c674bc9f2bb4cb5"
+      },
+      "changed_files": [
+        "src/anomalib/data/utils/image.py",
+        "tests/unit/data/utils/test_image.py"
+      ],
+      "tests": [
+        "tests/unit/data/utils"
+      ],
+      "patch": "diff --git a/src/anomalib/data/utils/image.py b/src/anomalib/data/utils/image.py\nindex 78d07767b19f0edf01dcd05902871ff135c558db..2596d1178a8456907456cffea304a982bbd33c42 100644\n--- a/src/anomalib/data/utils/image.py\n+++ b/src/anomalib/data/utils/image.py\n@@ -133,7 +133,7 @@ def get_image_filenames_from_dir(path: str | Path) -> list[Path]:\n         msg = f\"Path is not a directory: {path}\"\n         raise ValueError(msg)\n \n-    image_filenames = [get_image_filename(f) for f in path.glob(\"**/*\") if is_image_file(f)]\n+    image_filenames = [get_image_filename(f) for f in path.glob(\"**/*\") if is_image_file(f) and f.is_file()]\n \n     if not image_filenames:\n         msg = f\"Found 0 images in {path}\"\ndiff --git a/tests/unit/data/utils/test_image.py b/tests/unit/data/utils/test_image.py\nindex 24e54efca43d3a1b8c1c44b5c46cf3aaa67e9b7b..dd0a10c1363901884e8221ae9c674bc9f2bb4cb5 100644\n--- a/tests/unit/data/utils/test_image.py\n+++ b/tests/unit/data/utils/test_image.py\n@@ -31,6 +31,25 @@ class TestGetImageFilenames:\n         expected_filenames = [(directory_path / f\"{i:03d}.png\").resolve() for i in range(5)]\n         assert set(image_filenames) == set(expected_filenames)\n \n+    @staticmethod\n+    @pytest.mark.parametrize(\"directory_name\", [\"nested.png\", \"nested.JPG\"])\n+    def test_image_extension_directory(tmp_path: Path, directory_name: str) -> None:\n+        \"\"\"Only return image files inside a directory with an image extension.\"\"\"\n+        directory = tmp_path / directory_name\n+        directory.mkdir()\n+        image_path = directory / \"image.png\"\n+        Image.new(\"RGB\", (2, 2)).save(image_path)\n+\n+        assert get_image_filenames(tmp_path) == [image_path]\n+\n+    @staticmethod\n+    def test_empty_image_extension_directory(tmp_path: Path) -> None:\n+        \"\"\"Reject a directory containing no image files despite an image-named subdirectory.\"\"\"\n+        (tmp_path / \"empty.png\").mkdir()\n+\n+        with pytest.raises(ValueError, match=\"Found 0 images\"):\n+            get_image_filenames(tmp_path)\n+\n     @staticmethod\n     def test_nonexistent_image_file() -> None:\n         \"\"\"Test ``get_image_filenames`` raises FileNotFoundError for a nonexistent image file.\"\"\"\n"
+    },
+    {
+      "number": 3906,
+      "old_head": "c4f27cb3b856ba1af362853087caff0a76f62570",
+      "head_sha": "3db37ef77a77c53e6d99377967e3279a336447b1",
+      "tree_sha": "1bc02d55b02ed4d804b843c43e509fc8c07b6a3d",
+      "conflicts": [
+        "CHANGELOG.md"
+      ],
+      "head_branch": "fix/metric/pro-mask-dtypes",
+      "title": "fix(metric): handle PRO prediction dtypes consistently",
+      "file_blobs": {
+        "CHANGELOG.md": "f9a94858509129905eb33aac51e0d3e54c9984c8",
+        "src/anomalib/metrics/pro.py": "9b464bdcc68642d93f04692a46c769afb7877034",
+        "tests/unit/metrics/test_pro.py": "331ef08fd63dacc61c4715702af9675a2a7905ab"
+      },
+      "changed_files": [
+        "src/anomalib/metrics/pro.py",
+        "tests/unit/metrics/test_pro.py"
+      ],
+      "tests": [
+        "tests/unit/metrics/test_pro.py"
+      ],
+      "patch": "diff --git a/src/anomalib/metrics/pro.py b/src/anomalib/metrics/pro.py\nindex b1a6ab58b9ca49ae73678dcbecdba1a6c851944b..9b464bdcc68642d93f04692a46c769afb7877034 100644\n--- a/src/anomalib/metrics/pro.py\n+++ b/src/anomalib/metrics/pro.py\n@@ -1,4 +1,4 @@\n-# Copyright (C) 2022-2025 Intel Corporation\n+# Copyright (C) 2022-2026 Intel Corporation\n # SPDX-License-Identifier: Apache-2.0\n \n \"\"\"Implementation of PRO metric based on TorchMetrics.\n@@ -127,8 +127,9 @@ def pro_score(\n     \"\"\"Calculate the PRO score for a batch of predictions.\n \n     Args:\n-        predictions (torch.Tensor): Predicted anomaly masks of shape\n-            ``(B, 1, H, W)``\n+        predictions (torch.Tensor): Anomaly scores or binary masks of shape\n+            ``(B, 1, H, W)``. Floating-point scores are thresholded, and\n+            nonzero entries in boolean or integer masks are foreground.\n         comps (torch.Tensor): Labeled connected components of shape ``(B, H, W)``.\n             Components should be labeled from 0 to N\n         threshold (float, optional): Threshold for binarizing float predictions.\n@@ -142,15 +143,14 @@ def pro_score(\n         >>> score = pro_score(predictions, components, threshold=0.5)\n         >>> print(f\"PRO Score: {score:.4f}\")\n     \"\"\"\n-    if predictions.dtype == torch.float:\n-        predictions = predictions > threshold\n+    foreground = predictions > threshold if predictions.is_floating_point() else predictions.bool()\n \n     n_comps = len(comps.unique())\n \n     preds = comps.clone()\n     # match the shapes in case one of the tensors is N1HW\n     preds = preds.reshape(predictions.shape)\n-    preds[~predictions] = 0\n+    preds[~foreground] = 0\n     if n_comps == 1:  # only background\n         return torch.tensor([1.0])\n \ndiff --git a/tests/unit/metrics/test_pro.py b/tests/unit/metrics/test_pro.py\nindex 12b5d98ad5645b26a99f04fb4278a5277ef61126..331ef08fd63dacc61c4715702af9675a2a7905ab 100644\n--- a/tests/unit/metrics/test_pro.py\n+++ b/tests/unit/metrics/test_pro.py\n@@ -1,4 +1,4 @@\n-# Copyright (C) 2023-2024 Intel Corporation\n+# Copyright (C) 2023-2026 Intel Corporation\n # SPDX-License-Identifier: Apache-2.0\n \n \"\"\"Test PRO metric.\"\"\"\n@@ -45,6 +45,29 @@ def test_pro() -> None:\n         assert pro.compute() == target\n \n \n+@pytest.mark.parametrize(\n+    (\"dtype\", \"positive\", \"negative\"),\n+    [\n+        pytest.param(torch.float16, 0.75, 0.5, id=\"float16\"),\n+        pytest.param(torch.bfloat16, 0.75, 0.5, id=\"bfloat16\"),\n+        pytest.param(torch.float32, 0.75, 0.5, id=\"float32\"),\n+        pytest.param(torch.float64, 0.75, 0.5, id=\"float64\"),\n+        pytest.param(torch.bool, 1, 0, id=\"bool\"),\n+        pytest.param(torch.int32, 1, 0, id=\"int32\"),\n+        pytest.param(torch.uint8, 1, 0, id=\"uint8\"),\n+    ],\n+)\n+def test_pro_prediction_dtype(dtype: torch.dtype, positive: float, negative: float) -> None:\n+    \"\"\"Measure overlap consistently for anomaly scores and binary masks.\"\"\"\n+    targets = torch.tensor([[[1, 1], [0, 1]]])\n+    predictions = torch.tensor([[[positive, negative], [positive, negative]]], dtype=dtype)\n+\n+    metric = PRO(threshold=0.5)\n+    metric.update(predictions, targets)\n+\n+    assert metric.compute().item() == pytest.approx(1 / 3)\n+\n+\n @pytest.mark.gpu\n def test_device_consistency() -> None:\n     \"\"\"Test if the pro metric yields the same results between cpu and gpu.\n"
+    },
+    {
+      "number": 3914,
+      "old_head": "246951fc74ad8b95a5b237e337d328930b38e927",
+      "head_sha": "859de67795c228bbd714580156387e417f0087c3",
+      "tree_sha": "8f6aad70e78de6c9667a86323b4315ac43d608d1",
+      "conflicts": [
+        "CHANGELOG.md"
+      ],
+      "head_branch": "fix/data/preserve-video-frame-rate",
+      "title": "fix(data): preserve fractional frame rates when converting videos",
+      "file_blobs": {
+        "CHANGELOG.md": "f9a94858509129905eb33aac51e0d3e54c9984c8",
+        "src/anomalib/data/utils/video.py": "ed95ec59734b91e2d3621f48fa479b5aeb3c751b",
+        "tests/unit/data/utils/test_video.py": "30076c5bed644c65b7261b1973ee77b927001a9e"
+      },
+      "changed_files": [
+        "src/anomalib/data/utils/video.py",
+        "tests/unit/data/utils/test_video.py"
+      ],
+      "tests": [
+        "tests/unit/data/utils/test_video.py",
+        "tests/unit/data/datamodule/video/test_shanghaitech.py"
+      ],
+      "patch": "diff --git a/src/anomalib/data/utils/video.py b/src/anomalib/data/utils/video.py\nindex 0c3dc9d6a9628f394bb91d55187a4d52085cde03..ed95ec59734b91e2d3621f48fa479b5aeb3c751b 100644\n--- a/src/anomalib/data/utils/video.py\n+++ b/src/anomalib/data/utils/video.py\n@@ -1,4 +1,4 @@\n-# Copyright (C) 2023-2024 Intel Corporation\n+# Copyright (C) 2023-2026 Intel Corporation\n # SPDX-License-Identifier: Apache-2.0\n \n \"\"\"Video utilities for processing video data in anomaly detection.\n@@ -140,7 +140,8 @@ def convert_video(input_path: Path, output_path: Path, codec: str = \"MP4V\") -> N\n     \"\"\"Convert a video file to use a different codec.\n \n     Creates the output directory if it doesn't exist. Reads the input video\n-    frame by frame and writes to a new file using the specified codec.\n+    frame by frame and configures the output writer with the specified codec\n+    and the source video's reported frame rate.\n \n     Args:\n         input_path: Path to the input video file\n@@ -157,7 +158,7 @@ def convert_video(input_path: Path, output_path: Path, codec: str = \"MP4V\") -> N\n     fourcc = cv2.VideoWriter_fourcc(*codec)\n     frame_width = int(video_reader.get(cv2.CAP_PROP_FRAME_WIDTH))\n     frame_height = int(video_reader.get(cv2.CAP_PROP_FRAME_HEIGHT))\n-    fps = int(video_reader.get(cv2.CAP_PROP_FPS))\n+    fps = video_reader.get(cv2.CAP_PROP_FPS)\n     video_writer = cv2.VideoWriter(\n         str(output_path),\n         fourcc,\ndiff --git a/tests/unit/data/utils/test_video.py b/tests/unit/data/utils/test_video.py\nnew file mode 100644\nindex 0000000000000000000000000000000000000000..30076c5bed644c65b7261b1973ee77b927001a9e\n--- /dev/null\n+++ b/tests/unit/data/utils/test_video.py\n@@ -0,0 +1,32 @@\n+# Copyright (C) 2026 Intel Corporation\n+# SPDX-License-Identifier: Apache-2.0\n+\n+\"\"\"Tests for video conversion utilities.\"\"\"\n+\n+from pathlib import Path\n+\n+import cv2\n+import pytest\n+from pytest_mock import MockerFixture\n+\n+from anomalib.data.utils.video import convert_video\n+\n+\n+@pytest.mark.parametrize(\"fps\", [7.5, 24.0])\n+def test_convert_video_preserves_frame_rate(tmp_path: Path, mocker: MockerFixture, fps: float) -> None:\n+    \"\"\"Pass the source frame rate to the output writer without truncation.\"\"\"\n+    input_path = tmp_path / \"input.avi\"\n+    output_path = tmp_path / \"output.avi\"\n+    properties = {\n+        cv2.CAP_PROP_FRAME_WIDTH: 32.0,\n+        cv2.CAP_PROP_FRAME_HEIGHT: 24.0,\n+        cv2.CAP_PROP_FPS: fps,\n+    }\n+    capture = mocker.patch.object(cv2, \"VideoCapture\").return_value\n+    capture.get.side_effect = properties.__getitem__\n+    capture.read.return_value = False, None\n+    writer = mocker.patch.object(cv2, \"VideoWriter\")\n+\n+    convert_video(input_path, output_path, codec=\"XVID\")\n+\n+    writer.assert_called_once_with(str(output_path), cv2.VideoWriter_fourcc(*\"XVID\"), fps, (32, 24))\n"
+    },
+    {
+      "number": 3945,
+      "old_head": "b1ce7e9b7c57a6ebbdde948c831661f1526b564e",
+      "head_sha": "de33ff57b6fb07511d99dd5182db18c4c4963b8d",
+      "tree_sha": "b5058693a5f343448e9d947255353314b65b5223",
+      "conflicts": [
+        "CHANGELOG.md"
+      ],
+      "head_branch": "fix/data/split-ratio-float-sum",
+      "title": "fix(data): accept valid split ratios despite rounding",
+      "file_blobs": {
+        "CHANGELOG.md": "f9a94858509129905eb33aac51e0d3e54c9984c8",
+        "src/anomalib/data/utils/split.py": "b8edf650d16be41dbf2089f95641a950fa85ad88",
+        "tests/unit/data/utils/test_split.py": "964f470f7a803b42b9e176d7982971c03ae6aa70"
+      },
+      "changed_files": [
+        "src/anomalib/data/utils/split.py",
+        "tests/unit/data/utils/test_split.py"
+      ],
+      "tests": [
+        "tests/unit/data/utils/test_split.py"
+      ],
+      "patch": "diff --git a/src/anomalib/data/utils/split.py b/src/anomalib/data/utils/split.py\nindex d0f747374bb9c83c3bbc6577b998f4982b283f13..b8edf650d16be41dbf2089f95641a950fa85ad88 100644\n--- a/src/anomalib/data/utils/split.py\n+++ b/src/anomalib/data/utils/split.py\n@@ -143,14 +143,15 @@ def random_split(\n     if isinstance(split_ratio, float):\n         split_ratio = [1 - split_ratio, split_ratio]\n \n-    if not (math.isclose(sum(split_ratio), 1) and sum(split_ratio) <= 1):\n-        msg = f\"Split ratios must sum to 1, found {sum(split_ratio)}\"\n-        raise ValueError(msg)\n-\n     if not all(0 < ratio < 1 for ratio in split_ratio):\n         msg = f\"All split ratios must be between 0 and 1, found {split_ratio}\"\n         raise ValueError(msg)\n \n+    total_ratio = math.fsum(split_ratio)\n+    if not (math.isclose(total_ratio, 1) and total_ratio <= 1):\n+        msg = f\"Split ratios must sum to 1, found {total_ratio}\"\n+        raise ValueError(msg)\n+\n     # create list of source data\n     if label_aware and \"label_index\" in dataset.samples:\n         indices_per_label = [group.index for _, group in dataset.samples.groupby(\"label_index\")]\ndiff --git a/tests/unit/data/utils/test_split.py b/tests/unit/data/utils/test_split.py\nindex 71dfdc80ba1cc858dc030b66d5913183b1196d00..964f470f7a803b42b9e176d7982971c03ae6aa70 100644\n--- a/tests/unit/data/utils/test_split.py\n+++ b/tests/unit/data/utils/test_split.py\n@@ -38,11 +38,12 @@ class TestRandomSplit:\n     \"\"\"Tests for the ``random_split`` function.\"\"\"\n \n     @staticmethod\n-    def test_ratio_preserves_total_length(tmp_path: Path) -> None:\n-        \"\"\"Split subsets must add up to the source dataset.\"\"\"\n+    @pytest.mark.parametrize(\"ratios\", [[0.6, 0.4], [0.33, 0.56, 0.11]])\n+    def test_ratio_preserves_total_length(tmp_path: Path, ratios: list[float]) -> None:\n+        \"\"\"Valid ratios must produce one subset each and retain every sample.\"\"\"\n         dataset = _make_folder_dataset(tmp_path, num_normal=8, num_abnormal=4)\n-        splits = random_split(dataset, [0.6, 0.4], seed=42)\n-        assert len(splits) == 2\n+        splits = random_split(dataset, ratios, seed=42)\n+        assert len(splits) == len(ratios)\n         assert sum(len(split) for split in splits) == len(dataset)\n \n     @staticmethod\n@@ -68,11 +69,12 @@ class TestRandomSplit:\n             assert set(split.samples[\"label_index\"]) == {0, 1}\n \n     @staticmethod\n-    def test_invalid_ratio_sum_raises(tmp_path: Path) -> None:\n+    @pytest.mark.parametrize(\"ratios\", [[0.5, 0.4], [0.6, 0.40000000001]])\n+    def test_invalid_ratio_sum_raises(tmp_path: Path, ratios: list[float]) -> None:\n         \"\"\"Ratios that do not sum to 1 must raise a ``ValueError``.\"\"\"\n         dataset = _make_folder_dataset(tmp_path, num_normal=4, num_abnormal=0)\n         with pytest.raises(ValueError, match=\"must sum to 1\"):\n-            random_split(dataset, [0.5, 0.4])\n+            random_split(dataset, ratios)\n \n     @staticmethod\n     def test_seed_zero_is_reproducible(tmp_path: Path) -> None:\n"
+    }
+  ]
+}
